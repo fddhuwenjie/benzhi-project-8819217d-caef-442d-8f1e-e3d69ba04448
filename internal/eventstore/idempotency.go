@@ -2,10 +2,18 @@ package eventstore
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 )
 
+// Lookup returns a previously persisted idempotency record only when the same
+// record is confirmed inside a fully validated authoritative event log. The
+// derived idempotency JSON is never trusted as the source of truth for
+// replaying a success response. When the event log is missing, Lookup returns
+// (nil, nil) so callers surface a not-found error via Load. When the event
+// log is present but fails checksum, digest chain, or revision validation,
+// Lookup returns ErrStorageIntegrity.
 func (s *Store) Lookup(caseID, requestID, fingerprint string) (*IdempotencyRecord, error) {
 	if requestID == "" {
 		return nil, nil
@@ -16,39 +24,29 @@ func (s *Store) Lookup(caseID, requestID, fingerprint string) (*IdempotencyRecor
 	l := s.lockFor(caseID)
 	l.RLock()
 	defer l.RUnlock()
-	records, err := s.loadIdempotencyUnlocked(caseID)
+
+	records, err := s.loadDiskRecordsUnlocked(caseID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
 	if err != nil {
-		records = map[string]IdempotencyRecord{}
+		return nil, err
 	}
-	r, ok := records[requestID]
-	if !ok {
-		logFile, openErr := os.Open(s.eventPath(caseID))
-		if os.IsNotExist(openErr) {
-			return nil, nil
-		}
-		if openErr != nil {
-			return nil, openErr
-		}
-		diskRecords, decodeErr := decodeDiskRecords(logFile)
-		logFile.Close()
-		if decodeErr != nil {
-			return nil, decodeErr
-		}
-		for _, disk := range diskRecords {
-			if disk.Idempotency != nil && disk.Idempotency.RequestID == requestID {
-				r = *disk.Idempotency
-				ok = true
-				break
-			}
-		}
-		if !ok {
-			return nil, nil
+	var found *IdempotencyRecord
+	for _, disk := range records {
+		if disk.Idempotency != nil && disk.Idempotency.RequestID == requestID {
+			cf := *disk.Idempotency
+			found = &cf
+			break
 		}
 	}
-	if r.Fingerprint != fingerprint {
+	if found == nil {
+		return nil, nil
+	}
+	if found.Fingerprint != fingerprint {
 		return nil, ErrIdempotencyConflict
 	}
-	return &r, nil
+	return found, nil
 }
 
 func (s *Store) loadIdempotencyUnlocked(caseID string) (map[string]IdempotencyRecord, error) {

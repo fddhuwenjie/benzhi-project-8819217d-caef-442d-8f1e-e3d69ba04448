@@ -33,6 +33,39 @@ func validateChain(caseID string, events []domain.Event) error {
 	return nil
 }
 
+// loadDiskRecordsUnlocked reads the authoritative event log for a case,
+// decodes every record (verifying per-record checksums), and validates the
+// full digest chain and revision continuity. It returns ErrNotFound when the
+// event log does not exist and ErrStorageIntegrity (wrapped) when the log is
+// present but fails decode or chain validation. A nil slice with nil error is
+// never returned: missing logs resolve to ErrNotFound.
+func (s *Store) loadDiskRecordsUnlocked(caseID string) ([]diskRecord, error) {
+	f, err := os.Open(s.eventPath(caseID))
+	if os.IsNotExist(err) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	records, err := decodeDiskRecords(f)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrStorageIntegrity, err)
+	}
+	if err := validateChain(caseID, extractEvents(records)); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrStorageIntegrity, err)
+	}
+	return records, nil
+}
+
+func extractEvents(records []diskRecord) []domain.Event {
+	events := make([]domain.Event, 0, len(records))
+	for _, r := range records {
+		events = append(events, r.Event)
+	}
+	return events
+}
+
 func (s *Store) ValidateAll() error {
 	entries, err := os.ReadDir(filepath.Join(s.root, "events"))
 	if err != nil {

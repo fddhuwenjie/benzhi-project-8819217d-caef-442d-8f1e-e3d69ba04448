@@ -53,6 +53,11 @@ func writeError(w http.ResponseWriter, err error) {
 		code = domain.ErrNotFound
 		message = "案件不存在"
 	}
+	if errors.Is(err, eventstore.ErrStorageIntegrity) {
+		status = 500
+		code = "STORAGE_INTEGRITY"
+		message = "事件存储完整性校验失败"
+	}
 	if errors.Is(err, eventstore.ErrIdempotencyConflict) {
 		status = 409
 		code = "IDEMPOTENCY_CONFLICT"

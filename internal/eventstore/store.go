@@ -1,6 +1,7 @@
 package eventstore
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -71,22 +72,11 @@ func (s *Store) Load(caseID string) ([]domain.Event, error) {
 }
 
 func (s *Store) loadUnlocked(caseID string) ([]domain.Event, error) {
-	f, err := os.Open(s.eventPath(caseID))
-	if os.IsNotExist(err) {
-		return nil, ErrNotFound
-	}
+	records, err := s.loadDiskRecordsUnlocked(caseID)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	events, err := decodeRecords(f)
-	if err != nil {
-		return nil, err
-	}
-	if err := validateChain(caseID, events); err != nil {
-		return nil, err
-	}
-	return events, nil
+	return extractEvents(records), nil
 }
 
 func (s *Store) Commit(c Commit) error {
@@ -100,7 +90,7 @@ func (s *Store) Commit(c Commit) error {
 	l.Lock()
 	defer l.Unlock()
 	events, err := s.loadUnlocked(c.CaseID)
-	if err == ErrNotFound {
+	if errors.Is(err, ErrNotFound) {
 		events = nil
 	} else if err != nil {
 		return err
