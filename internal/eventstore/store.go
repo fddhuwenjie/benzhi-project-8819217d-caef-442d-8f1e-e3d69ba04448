@@ -125,16 +125,11 @@ func (s *Store) Commit(c Commit) error {
 		c.Events[i].Digest = d
 		prev = d
 	}
-	f, err := os.OpenFile(s.eventPath(c.CaseID), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0640)
-	if err != nil {
-		return err
-	}
-	ok := false
-	defer func() {
-		f.Close()
-		if !ok {
-		}
-	}()
+	// Pre-encode all records into a single buffer before touching disk. This
+	// guarantees that any encoding failure (including a JSON marshal failure
+	// for the idempotency response carried by the last event) is surfaced
+	// before a single byte is appended to the event log.
+	var buf []byte
 	for i, e := range c.Events {
 		var idem *IdempotencyRecord
 		if i == len(c.Events)-1 && c.Idempotency.RequestID != "" {
@@ -145,17 +140,60 @@ func (s *Store) Commit(c Commit) error {
 		if err != nil {
 			return err
 		}
-		if _, err = f.Write(b); err != nil {
-			return err
+		buf = append(buf, b...)
+	}
+
+	// Capture the pre-commit file size so we can truncate back to it on any
+	// failure after the append begins, restoring the complete prior state.
+	path := s.eventPath(c.CaseID)
+	var originalSize int64
+	if info, statErr := os.Stat(path); statErr == nil {
+		originalSize = info.Size()
+	} else if !os.IsNotExist(statErr) {
+		return statErr
+	}
+
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0640)
+	if err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			// Roll back any partially or fully written bytes so that a
+			// subsequent reload observes the pre-commit event log.
+			if truncErr := f.Truncate(originalSize); truncErr == nil {
+				_ = f.Sync()
+			}
 		}
+		f.Close()
+		if !committed && originalSize == 0 {
+			// If the case was created by this commit (originalSize == 0) and
+			// the rollback left an empty file, remove it so that Load keeps
+			// returning ErrNotFound instead of a misleading empty case.
+			if info, statErr := os.Stat(path); statErr == nil && info.Size() == 0 {
+				_ = os.Remove(path)
+			}
+		}
+	}()
+	if _, err = f.Write(buf); err != nil {
+		return err
 	}
 	if err = f.Sync(); err != nil {
 		return err
 	}
-	ok = true
+	// The event log is now durable. Persist the idempotency record; if that
+	// fails for any reason (encoding, write, sync, or rename), roll back the
+	// event log so events and idempotency remain in a consistent state.
 	if c.Idempotency.RequestID != "" {
-		_ = s.saveIdempotencyUnlocked(c.CaseID, c.Idempotency)
+		if idemErr := s.saveIdempotencyUnlocked(c.CaseID, c.Idempotency); idemErr != nil {
+			return idemErr
+		}
 	}
+	committed = true
+	// The checkpoint is a derived cache written via atomic rename; a failure
+	// here does not violate the events+idempotency atomicity guarantee, and
+	// the previous checkpoint (if any) remains untouched.
 	if (c.ExpectedRevision+uint64(len(c.Events)))%10 == 0 {
 		_ = s.writeCheckpointUnlocked(c.CaseID, c.ExpectedRevision+uint64(len(c.Events)), prev)
 	}
