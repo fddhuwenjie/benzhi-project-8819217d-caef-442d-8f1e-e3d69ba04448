@@ -139,7 +139,7 @@ func (a *Archiver) LoadManifest(caseID string) (domain.SealManifest, error) {
 	cached, ok := a.manifests[caseID]
 	a.cacheMu.RUnlock()
 	if ok && cached.digest == digest {
-		return cached.manifest, nil
+		return cloneManifest(cached.manifest), nil
 	}
 	var m domain.SealManifest
 	if err := json.Unmarshal(b, &m); err != nil {
@@ -148,5 +148,21 @@ func (a *Archiver) LoadManifest(caseID string) (domain.SealManifest, error) {
 	a.cacheMu.Lock()
 	a.manifests[caseID] = manifestCacheEntry{digest: digest, manifest: m}
 	a.cacheMu.Unlock()
-	return m, nil
+	return cloneManifest(m), nil
+}
+
+// cloneManifest returns a value copy of m whose MemberDigests map is independent
+// of the source. SealManifest only contains value-type fields besides
+// MemberDigests, so copying the map is sufficient to isolate callers from
+// shared (cached) state and to keep the cache holding the authoritative disk
+// value.
+func cloneManifest(m domain.SealManifest) domain.SealManifest {
+	c := m
+	if m.MemberDigests != nil {
+		c.MemberDigests = make(map[string]string, len(m.MemberDigests))
+		for k, v := range m.MemberDigests {
+			c.MemberDigests[k] = v
+		}
+	}
+	return c
 }
