@@ -12,6 +12,7 @@ var (
 	ErrNotFound            = errors.New("案件不存在")
 	ErrRevisionConflict    = errors.New("案件修订冲突")
 	ErrIdempotencyConflict = errors.New("request_id 已被其他请求使用")
+	ErrClosed              = errors.New("事件存储已关闭")
 )
 
 type IdempotencyRecord struct {

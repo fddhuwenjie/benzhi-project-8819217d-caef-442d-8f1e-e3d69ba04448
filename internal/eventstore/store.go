@@ -40,22 +40,43 @@ func Open(root string) (*Store, error) {
 }
 
 func (s *Store) Root() string { return s.root }
-func (s *Store) Close() error { s.mu.Lock(); defer s.mu.Unlock(); s.closed = true; return nil }
+
+func (s *Store) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	return nil
+}
+
+// closedLocked reports whether Close has begun. Callers must hold s.mu or be
+// inside lockFor, which takes s.mu. This establishes a happens-before edge so
+// that any operation observing a non-closed store then acquires its per-case
+// lock before Close can flip the flag, and any operation that loses the race
+// observes the closed flag and refuses to touch the filesystem.
+func (s *Store) closedLocked() bool { return s.closed }
+
 func validCaseID(id string) error {
 	if !safeID.MatchString(id) {
 		return fmt.Errorf("非法 case_id")
 	}
 	return nil
 }
-func (s *Store) lockFor(id string) *sync.RWMutex {
+
+// lockFor atomically checks the closed flag under s.mu and returns the
+// per-case lock together with the close state. If the store is closed, no
+// per-case lock is handed out, so close is ordered before the operation.
+func (s *Store) lockFor(id string) (*sync.RWMutex, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closedLocked() {
+		return nil, false
+	}
 	l := s.caseLocks[id]
 	if l == nil {
 		l = &sync.RWMutex{}
 		s.caseLocks[id] = l
 	}
-	return l
+	return l, true
 }
 func (s *Store) eventPath(id string) string { return filepath.Join(s.root, "events", id+".log") }
 func (s *Store) idemPath(id string) string  { return filepath.Join(s.root, "idempotency", id+".json") }
@@ -64,7 +85,10 @@ func (s *Store) Load(caseID string) ([]domain.Event, error) {
 	if err := validCaseID(caseID); err != nil {
 		return nil, err
 	}
-	l := s.lockFor(caseID)
+	l, ok := s.lockFor(caseID)
+	if !ok {
+		return nil, ErrClosed
+	}
 	l.RLock()
 	defer l.RUnlock()
 	return s.loadUnlocked(caseID)
@@ -96,7 +120,10 @@ func (s *Store) Commit(c Commit) error {
 	if len(c.Events) == 0 {
 		return fmt.Errorf("提交事件不能为空")
 	}
-	l := s.lockFor(c.CaseID)
+	l, ok := s.lockFor(c.CaseID)
+	if !ok {
+		return ErrClosed
+	}
 	l.Lock()
 	defer l.Unlock()
 	events, err := s.loadUnlocked(c.CaseID)
@@ -129,10 +156,10 @@ func (s *Store) Commit(c Commit) error {
 	if err != nil {
 		return err
 	}
-	ok := false
+	fsynced := false
 	defer func() {
 		f.Close()
-		if !ok {
+		if !fsynced {
 		}
 	}()
 	for i, e := range c.Events {
@@ -152,7 +179,7 @@ func (s *Store) Commit(c Commit) error {
 	if err = f.Sync(); err != nil {
 		return err
 	}
-	ok = true
+	fsynced = true
 	if c.Idempotency.RequestID != "" {
 		_ = s.saveIdempotencyUnlocked(c.CaseID, c.Idempotency)
 	}

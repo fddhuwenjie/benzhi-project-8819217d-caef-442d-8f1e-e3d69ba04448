@@ -13,7 +13,10 @@ func (s *Store) Lookup(caseID, requestID, fingerprint string) (*IdempotencyRecor
 	if err := validCaseID(caseID); err != nil {
 		return nil, err
 	}
-	l := s.lockFor(caseID)
+	l, ok := s.lockFor(caseID)
+	if !ok {
+		return nil, ErrClosed
+	}
 	l.RLock()
 	defer l.RUnlock()
 	records, err := s.loadIdempotencyUnlocked(caseID)

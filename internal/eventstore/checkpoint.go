@@ -40,6 +40,15 @@ func (s *Store) writeCheckpointUnlocked(caseID string, revision uint64, head str
 }
 
 func (s *Store) ReadCheckpoint(caseID string) (uint64, string, error) {
+	if err := validCaseID(caseID); err != nil {
+		return 0, "", err
+	}
+	l, ok := s.lockFor(caseID)
+	if !ok {
+		return 0, "", ErrClosed
+	}
+	l.RLock()
+	defer l.RUnlock()
 	b, err := os.ReadFile(filepath.Join(s.root, "checkpoints", caseID+".json"))
 	if os.IsNotExist(err) {
 		return 0, "", nil
