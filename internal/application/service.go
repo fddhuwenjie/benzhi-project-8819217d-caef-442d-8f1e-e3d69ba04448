@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"firetest-evidence-governance/internal/archive"
@@ -16,15 +15,13 @@ import (
 )
 
 type Service struct {
-	store      *eventstore.Store
-	archiver   *archive.Archiver
-	mailboxes  *mailboxManager
-	queryMu    sync.RWMutex
-	queryCache map[string][]byte
+	store     *eventstore.Store
+	archiver  *archive.Archiver
+	mailboxes *mailboxManager
 }
 
 func New(store *eventstore.Store, archiver *archive.Archiver) *Service {
-	return &Service{store: store, archiver: archiver, mailboxes: newMailboxManager(32, 30*time.Second), queryCache: make(map[string][]byte)}
+	return &Service{store: store, archiver: archiver, mailboxes: newMailboxManager(32, 30*time.Second)}
 }
 func (s *Service) Close() { s.mailboxes.close() }
 

@@ -1,23 +1,11 @@
 package application
 
 import (
-	"encoding/json"
-
 	"firetest-evidence-governance/internal/domain"
 	"firetest-evidence-governance/internal/eventstore"
 )
 
 func (s *Service) Get(caseID string) (CaseView, error) {
-	s.queryMu.RLock()
-	cached, ok := s.queryCache[caseID]
-	s.queryMu.RUnlock()
-	if ok {
-		var view CaseView
-		if err := json.Unmarshal(cached, &view); err != nil {
-			return CaseView{}, err
-		}
-		return view, nil
-	}
 	events, err := s.store.Load(caseID)
 	if err != nil {
 		return CaseView{}, err
@@ -31,15 +19,7 @@ func (s *Service) Get(caseID string) (CaseView, error) {
 		execution := a.Executions[len(a.Executions)-1]
 		last = &execution
 	}
-	view := CaseView{Case: a.Case, Gate: a.Gate, Executions: a.Executions, Remediations: a.Remediations, Review: a.Review, Manifest: a.Manifest, PendingDeviations: a.PendingList(), DeviationImpacts: a.DeviationImpacts, BaselineCorrections: a.BaselineCorrections, GateHistory: a.GateHistory, ActiveSession: a.ActiveSession, LastCompletedExecution: last, Deviations: a.DeviationClosures()}
-	encoded, err := json.Marshal(view)
-	if err != nil {
-		return CaseView{}, err
-	}
-	s.queryMu.Lock()
-	s.queryCache[caseID] = encoded
-	s.queryMu.Unlock()
-	return view, nil
+	return CaseView{Case: a.Case, Gate: a.Gate, Executions: a.Executions, Remediations: a.Remediations, Review: a.Review, Manifest: a.Manifest, PendingDeviations: a.PendingList(), DeviationImpacts: a.DeviationImpacts, BaselineCorrections: a.BaselineCorrections, GateHistory: a.GateHistory, ActiveSession: a.ActiveSession, LastCompletedExecution: last, Deviations: a.DeviationClosures()}, nil
 }
 func (s *Service) ReviewReadiness(caseID, reviewerID string) (domain.ReviewReadiness, error) {
 	events, err := s.store.Load(caseID)
