@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,6 +19,9 @@ type Verification struct {
 func (a *Archiver) Verify(caseID string) (Verification, error) {
 	m, err := a.LoadManifest(caseID)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return Verification{}, domain.Fail(domain.ErrArchiveNotFound, "证据包不存在")
+		}
 		return Verification{}, err
 	}
 	return a.verifyFiles(caseID, &m)

@@ -42,7 +42,7 @@ func writeError(w http.ResponseWriter, err error) {
 		switch de.Code {
 		case domain.ErrInvalidInput, domain.ErrGateFailed, domain.ErrRetestScope, domain.ErrNoChanges, domain.ErrDurationTooShort:
 			status = 400
-		case domain.ErrNotFound:
+		case domain.ErrNotFound, domain.ErrArchiveNotFound:
 			status = 404
 		case domain.ErrConflict, domain.ErrInvalidState, domain.ErrSealed, domain.ErrReviewerConflict, domain.ErrSessionMismatch, domain.ErrDuplicateID:
 			status = 409

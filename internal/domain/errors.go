@@ -33,4 +33,5 @@ const (
 	ErrSessionMismatch  = "TEST_SESSION_MISMATCH"
 	ErrDurationTooShort = "TEST_DURATION_TOO_SHORT"
 	ErrDuplicateID      = "DUPLICATE_ID"
+	ErrArchiveNotFound  = "ARCHIVE_NOT_FOUND"
 )
